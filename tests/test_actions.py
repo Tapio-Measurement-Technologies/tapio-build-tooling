@@ -124,6 +124,22 @@ class ActionTests(unittest.TestCase):
         )
         self.assertNotIn("setup-python", action)
 
+    def test_release_evidence_defaults_to_pyinstaller_and_passes_pyapp_inputs(self) -> None:
+        action = (ROOT / "actions/python-release-evidence" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(action, r"\n  artifact-kind:\n    description: [^\n]+\n    default: pyinstaller\n")
+        for name in ["pyapp-version", "python-standalone-release", "python-standalone-version", "pyapp-patch"]:
+            with self.subTest(input=name):
+                self.assertRegex(action, rf"\n  {name}:\n    description: [^\n]+\n    default: \"\"\n")
+        self.assertIn('--artifact-kind "$ARTIFACT_KIND"', action)
+        branch = action.index("pyapp)")
+        pyapp_branch = action[branch:action.index(";;", branch)]
+        for option in ["--pyapp-version", "--python-standalone-release", "--python-standalone-version", "--pyapp-patch"]:
+            with self.subTest(option=option):
+                self.assertIn(option, pyapp_branch)
+                self.assertEqual(action.count(option), 1)
+
     def test_node_action_validates_before_generating_and_auditing(self) -> None:
         action = (ROOT / "actions/node-supply-chain" / "action.yml").read_text(encoding="utf-8")
         self.assertLess(action.index("npm ci"), action.index("node sbom"))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import importlib.metadata
 import json
 import os
@@ -102,6 +103,137 @@ def add_pyinstaller_components(bom: dict, version: str) -> tuple[str, str]:
     return python_ref, bootloader_ref
 
 
+PYTHON_BUILD_STANDALONE = "https://github.com/astral-sh/python-build-standalone"
+PYAPP = "https://github.com/ofek/pyapp"
+PYAPP_LICENSE = "Apache-2.0 OR MIT"
+
+
+@dataclass(frozen=True)
+class PyAppRuntime:
+    """What a PyApp executable carries besides the locked packages.
+
+    PyApp embeds a python-build-standalone CPython distribution and installs
+    the locked packages into it on first run; the launcher itself is PyApp's
+    Rust binary, built from its release source with an optional local patch.
+    """
+
+    pyapp_version: str
+    standalone_release: str
+    python_version: str
+    patch_name: str | None = None
+    patch_sha256: str | None = None
+
+
+def pyapp_runtime(
+    project: Path,
+    *,
+    pyapp_version: str | None,
+    standalone_release: str | None,
+    python_version: str | None,
+    patch: str | Path | None,
+) -> PyAppRuntime:
+    missing = [
+        option
+        for option, value in (
+            ("--pyapp-version", pyapp_version),
+            ("--python-standalone-release", standalone_release),
+            ("--python-standalone-version", python_version),
+        )
+        if not value
+    ]
+    if missing:
+        raise SbomError("artifact kind pyapp requires " + ", ".join(missing))
+    assert pyapp_version and standalone_release and python_version
+    if not re.fullmatch(r"\d+\.\d+\.\d+", pyapp_version):
+        raise SbomError(f"PyApp version is not MAJOR.MINOR.PATCH: {pyapp_version}")
+    if not re.fullmatch(r"\d{8}", standalone_release):
+        raise SbomError(
+            f"python-build-standalone release is not a YYYYMMDD tag: {standalone_release}"
+        )
+    if not re.fullmatch(r"\d+\.\d+\.\d+", python_version):
+        raise SbomError(f"CPython version is not MAJOR.MINOR.PATCH: {python_version}")
+    if patch is None:
+        return PyAppRuntime(pyapp_version, standalone_release, python_version)
+    patch_path = Path(patch)
+    if not patch_path.is_absolute():
+        patch_path = project / patch_path
+    patch_path = patch_path.resolve()
+    if not patch_path.is_file():
+        raise SbomError(f"PyApp patch does not exist: {patch_path}")
+    try:
+        patch_name = patch_path.relative_to(project.resolve()).as_posix()
+    except ValueError:
+        patch_name = patch_path.name
+    return PyAppRuntime(
+        pyapp_version,
+        standalone_release,
+        python_version,
+        patch_name=patch_name,
+        patch_sha256=sha256_file(patch_path),
+    )
+
+
+def add_pyapp_components(bom: dict, runtime: PyAppRuntime) -> tuple[str, str]:
+    python_ref = f"pkg:generic/python@{runtime.python_version}"
+    launcher_ref = f"pkg:cargo/pyapp@{runtime.pyapp_version}"
+    launcher_properties = [{"name": "tapio:sbom:embedded-part", "value": "launcher"}]
+    launcher: dict = {
+        "type": "application",
+        "bom-ref": launcher_ref,
+        "name": "PyApp",
+        "version": runtime.pyapp_version,
+        "purl": launcher_ref,
+        "licenses": [{"expression": PYAPP_LICENSE}],
+        "externalReferences": [{"type": "vcs", "url": PYAPP}],
+        "properties": launcher_properties,
+    }
+    if runtime.patch_name is not None:
+        launcher["pedigree"] = {"patches": [{"type": "unofficial"}]}
+        launcher_properties.extend(
+            [
+                {"name": "tapio:sbom:patched", "value": "true"},
+                {"name": "tapio:sbom:patch-file", "value": runtime.patch_name},
+                {"name": "tapio:sbom:patch-sha256", "value": runtime.patch_sha256 or ""},
+            ]
+        )
+    bom.setdefault("components", []).extend(
+        [
+            {
+                "type": "framework",
+                "bom-ref": python_ref,
+                "name": "Python",
+                "version": runtime.python_version,
+                "purl": python_ref,
+                "description": (
+                    f"CPython {runtime.python_version} built by python-build-standalone "
+                    f"{runtime.standalone_release}"
+                ),
+                "externalReferences": [
+                    {
+                        "type": "vcs",
+                        "url": PYTHON_BUILD_STANDALONE,
+                        "comment": f"release {runtime.standalone_release}",
+                    }
+                ],
+                "properties": [
+                    {"name": "tapio:sbom:embedded-part", "value": "interpreter"},
+                    {
+                        "name": "tapio:sbom:python-build-standalone-release",
+                        "value": runtime.standalone_release,
+                    },
+                ],
+            },
+            launcher,
+        ]
+    )
+    dependencies = bom.setdefault("dependencies", [])
+    existing = {item.get("ref") for item in dependencies}
+    for reference in (python_ref, launcher_ref):
+        if reference not in existing:
+            dependencies.append({"ref": reference})
+    return python_ref, launcher_ref
+
+
 def connect_root_dependencies(
     bom: dict,
     root_ref: str,
@@ -192,6 +324,7 @@ def _stamp(
     build_timestamp: str,
     artifact: Path | None,
     pyinstaller_version: str | None,
+    pyapp: PyAppRuntime | None = None,
 ) -> None:
     group = config.require_python().requirement(group_name)
     metadata = bom.setdefault("metadata", {})
@@ -202,7 +335,12 @@ def _stamp(
     embedded: tuple[str, ...] = ()
     if artifact is not None:
         component["hashes"] = [{"alg": "SHA-256", "content": sha256_file(artifact)}]
-        embedded = add_pyinstaller_components(bom, _pyinstaller_version(pyinstaller_version))
+        if pyapp is not None:
+            embedded = add_pyapp_components(bom, pyapp)
+        else:
+            embedded = add_pyinstaller_components(
+                bom, _pyinstaller_version(pyinstaller_version)
+            )
 
     properties = metadata.setdefault("properties", [])
     upsert_property(properties, "tapio:sbom:commit-sha", commit_sha)
@@ -256,13 +394,40 @@ def generate_sbom(
     artifact: str | Path | None = None,
     artifact_kind: str | None = None,
     pyinstaller_version: str | None = None,
+    pyapp_version: str | None = None,
+    python_standalone_release: str | None = None,
+    python_standalone_version: str | None = None,
+    pyapp_patch: str | Path | None = None,
 ) -> Path:
     if spec_version not in {"1.6", "1.7"}:
         raise SbomError(f"unsupported CycloneDX specification version: {spec_version}")
     if (artifact is None) != (artifact_kind is None):
         raise SbomError("--artifact and --artifact-kind must be supplied together")
-    if artifact_kind not in {None, "pyinstaller"}:
+    if artifact_kind not in {None, "pyinstaller", "pyapp"}:
         raise SbomError(f"unsupported artifact kind: {artifact_kind}")
+    pyapp_options = {
+        "--pyapp-version": pyapp_version,
+        "--python-standalone-release": python_standalone_release,
+        "--python-standalone-version": python_standalone_version,
+        "--pyapp-patch": pyapp_patch,
+    }
+    if artifact_kind != "pyapp":
+        stray = [option for option, value in pyapp_options.items() if value is not None]
+        if stray:
+            raise SbomError(", ".join(stray) + " apply only to --artifact-kind pyapp")
+    elif pyinstaller_version is not None:
+        raise SbomError("--pyinstaller-version applies only to --artifact-kind pyinstaller")
+    pyapp = (
+        pyapp_runtime(
+            config.project,
+            pyapp_version=pyapp_version,
+            standalone_release=python_standalone_release,
+            python_version=python_standalone_version,
+            patch=pyapp_patch,
+        )
+        if artifact_kind == "pyapp"
+        else None
+    )
 
     product = config.product(product_id)
     group = config.require_python().requirement(group_name)
@@ -301,6 +466,7 @@ def generate_sbom(
             build_timestamp=build_timestamp or utc_now(),
             artifact=artifact_path,
             pyinstaller_version=pyinstaller_version,
+            pyapp=pyapp,
         )
         _validate_semantics(bom, product, artifact=artifact_path is not None)
         serialized = json.dumps(bom, indent=2, sort_keys=True) + "\n"
