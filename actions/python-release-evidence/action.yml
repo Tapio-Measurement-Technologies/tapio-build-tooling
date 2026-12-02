@@ -1,5 +1,5 @@
 name: Python release evidence
-description: Audit a Python lock and generate artifact-bound PyInstaller SBOM evidence
+description: Audit a Python lock and generate artifact-bound SBOM evidence for a PyInstaller or PyApp executable
 
 inputs:
   config:
@@ -15,8 +15,23 @@ inputs:
     description: Artifact SBOM output path
     required: true
   artifact:
-    description: Signed PyInstaller artifact path
+    description: Signed executable path
     required: true
+  artifact-kind:
+    description: How the executable was built, pyinstaller or pyapp
+    default: pyinstaller
+  pyapp-version:
+    description: PyApp launcher version; required when artifact-kind is pyapp
+    default: ""
+  python-standalone-release:
+    description: python-build-standalone release tag the PyApp embeds, e.g. 20261201; required when artifact-kind is pyapp
+    default: ""
+  python-standalone-version:
+    description: CPython version of that python-build-standalone distribution; required when artifact-kind is pyapp
+    default: ""
+  pyapp-patch:
+    description: Patch applied to the PyApp source, relative to the project root; hashed into the SBOM; pyapp only
+    default: ""
   version:
     description: Product version
     required: true
@@ -59,6 +74,11 @@ runs:
       shell: bash
       env:
         ARTIFACT: ${{ inputs.artifact }}
+        ARTIFACT_KIND: ${{ inputs.artifact-kind }}
+        PYAPP_PATCH: ${{ inputs.pyapp-patch }}
+        PYAPP_VERSION: ${{ inputs.pyapp-version }}
+        PYTHON_STANDALONE_RELEASE: ${{ inputs.python-standalone-release }}
+        PYTHON_STANDALONE_VERSION: ${{ inputs.python-standalone-version }}
         CONFIG: ${{ inputs.config }}
         GROUP: ${{ inputs.requirement-group }}
         OUTPUT: ${{ inputs.output }}
@@ -67,10 +87,23 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         if [[ -z "$TARGET_PLATFORM" ]]; then TARGET_PLATFORM="${RUNNER_OS,,}"; fi
+        kind_args=()
+        case "$ARTIFACT_KIND" in
+          pyinstaller) ;;
+          pyapp)
+            kind_args=(
+              --pyapp-version "$PYAPP_VERSION"
+              --python-standalone-release "$PYTHON_STANDALONE_RELEASE"
+              --python-standalone-version "$PYTHON_STANDALONE_VERSION"
+            )
+            if [[ -n "$PYAPP_PATCH" ]]; then kind_args+=(--pyapp-patch "$PYAPP_PATCH"); fi
+            ;;
+          *) echo "::error::unsupported artifact-kind: $ARTIFACT_KIND" >&2; exit 1 ;;
+        esac
         tapio-build --project "$GITHUB_WORKSPACE" --config "$CONFIG" python sbom \
           --group "$GROUP" --product "$PRODUCT" --output "$OUTPUT" \
           --version "$VERSION" --platform "$TARGET_PLATFORM" --commit-sha "$GITHUB_SHA" \
-          --artifact "$ARTIFACT" --artifact-kind pyinstaller
+          --artifact "$ARTIFACT" --artifact-kind "$ARTIFACT_KIND" "${kind_args[@]}"
 
     - name: Upload artifact SBOM
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

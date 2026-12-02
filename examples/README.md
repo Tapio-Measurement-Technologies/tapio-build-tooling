@@ -45,3 +45,15 @@ tapio-build --project /path/to/repository --config /path/to/example.toml python 
   --group combined --product tapio-analysis --output /tmp/product.cdx.json \
   --version 1.0.0 --artifact dist/product.exe --artifact-kind pyinstaller
 ```
+
+A PyApp executable records the python-build-standalone CPython it embeds and
+the PyApp launcher, with the patch applied to PyApp hashed into the launcher's
+properties, in place of PyInstaller's interpreter and bootloader:
+
+```bash
+tapio-build --project /path/to/repository --config /path/to/example.toml python sbom \
+  --group runtime --product tapio-rollview --output /tmp/product.cdx.json \
+  --version 1.0.0 --artifact dist/product.exe --artifact-kind pyapp \
+  --pyapp-version 0.31.0 --python-standalone-release 20261201 \
+  --python-standalone-version 3.12.16 --pyapp-patch scripts/pyapp/pyapp-0.31.0-tapio.patch
+```

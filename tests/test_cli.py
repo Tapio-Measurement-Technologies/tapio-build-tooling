@@ -119,6 +119,28 @@ lock = "package-lock.json"
                 ])
             self.assertIn("from 1 to 365", stderr.getvalue())
 
+    @patch("tapio_build_tools.cli.generate_sbom")
+    def test_dispatches_pyapp_sbom_options(self, generate_sbom) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_project(root)
+            generate_sbom.return_value = root / "out.json"
+            with redirect_stdout(StringIO()):
+                result = main([
+                    "--project", str(root), "python", "sbom", "--group", "runtime",
+                    "--output", "out.json", "--artifact", "demo.exe", "--artifact-kind", "pyapp",
+                    "--pyapp-version", "0.31.0", "--python-standalone-release", "20261201",
+                    "--python-standalone-version", "3.12.16", "--pyapp-patch", "tapio.patch",
+                ])
+            self.assertEqual(result, 0)
+            options = generate_sbom.call_args.kwargs
+            self.assertEqual(options["artifact_kind"], "pyapp")
+            self.assertEqual(options["pyapp_version"], "0.31.0")
+            self.assertEqual(options["python_standalone_release"], "20261201")
+            self.assertEqual(options["python_standalone_version"], "3.12.16")
+            self.assertEqual(options["pyapp_patch"], "tapio.patch")
+            self.assertIsNone(options["pyinstaller_version"])
+
     @patch("tapio_build_tools.cli.publish_downloads")
     def test_dispatches_downloads_publish(self, publish_downloads) -> None:
         with tempfile.TemporaryDirectory() as directory:

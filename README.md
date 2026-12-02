@@ -370,7 +370,7 @@ it against a fixture image on both runner architectures.
 
 - `actions/python-supply-chain`: lock freshness, release ages, source SBOM, audit
 - `actions/python-release-checks`: config, lock freshness, release ages, audit, no artifact
-- `actions/python-release-evidence`: optional audit and artifact-bound PyInstaller SBOM
+- `actions/python-release-evidence`: optional audit and artifact-bound SBOM of a PyInstaller or PyApp executable
 - `actions/node-supply-chain`: npm lock validation, release ages, source SBOM, audit
 - `actions/container-supply-chain`: image SBOM with syft, uploaded; grype scan that fails on fixable findings
 - `actions/publish-downloads`: package a release, publish its download pages to S3
@@ -386,6 +386,14 @@ on the evidence step. Evidence binds to a signed artifact, so it cannot run
 until signing is done; keeping the checks in a separate earlier step means a
 stale lock or a known vulnerability stops the run before the build spends time
 or the signing certificate is used.
+
+The evidence action describes a PyInstaller executable by default. A PyApp
+executable passes `artifact-kind: pyapp` with `pyapp-version`,
+`python-standalone-release` and `python-standalone-version` (the CPython
+version of that python-build-standalone release), and `pyapp-patch` when the
+launcher is built from patched PyApp source. The SBOM then lists the embedded
+CPython and the PyApp launcher, with the patch's path and SHA-256, instead of
+PyInstaller's interpreter and bootloader.
 
 This repository runs the source-evidence action against itself on pushes, pull
 requests, a weekly schedule, and manual dispatch. Generated CycloneDX evidence is

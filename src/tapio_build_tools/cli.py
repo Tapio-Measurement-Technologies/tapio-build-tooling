@@ -89,8 +89,18 @@ def build_parser() -> argparse.ArgumentParser:
     sbom.add_argument("--build-timestamp", help="UTC evidence timestamp")
     sbom.add_argument("--spec-version", default="1.6", choices=("1.6", "1.7"))
     sbom.add_argument("--artifact", help="final artifact represented by this SBOM")
-    sbom.add_argument("--artifact-kind", choices=("pyinstaller",))
+    sbom.add_argument("--artifact-kind", choices=("pyinstaller", "pyapp"))
     sbom.add_argument("--pyinstaller-version", help="embedded PyInstaller version")
+    sbom.add_argument("--pyapp-version", help="PyApp launcher version; pyapp kind")
+    sbom.add_argument(
+        "--python-standalone-release",
+        help="python-build-standalone release tag, e.g. 20261201; pyapp kind",
+    )
+    sbom.add_argument(
+        "--python-standalone-version",
+        help="CPython version of the python-build-standalone distribution; pyapp kind",
+    )
+    sbom.add_argument("--pyapp-patch", help="patch applied to PyApp, hashed into the SBOM; pyapp kind")
 
     node = commands.add_parser("node", help="Node/npm ecosystem operations")
     node_commands = node.add_subparsers(dest="node_command", required=True)
@@ -383,6 +393,10 @@ def main(argv: list[str] | None = None) -> int:
                 artifact=args.artifact,
                 artifact_kind=args.artifact_kind,
                 pyinstaller_version=args.pyinstaller_version,
+                pyapp_version=args.pyapp_version,
+                python_standalone_release=args.python_standalone_release,
+                python_standalone_version=args.python_standalone_version,
+                pyapp_patch=args.pyapp_patch,
             )
             print(f"Generated CycloneDX SBOM: {output}")
             return 0
